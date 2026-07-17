@@ -1,0 +1,53 @@
+{
+  "name": "stepscope",
+  "version": "1.0.1",
+  "description": "A powerful local CI/CD pipeline simulator for GitHub Actions.",
+  "main": "dist/cli/index.js",
+  "files": [
+    "dist",
+    "dashboard/dist"
+  ],
+  "bin": {
+    "stepscope": "./dist/cli/index.js"
+  },
+  "scripts": {
+    "build": "tsc",
+    "prepack": "npm run build && cd dashboard && npm run build",
+    "test": "jest",
+    "start": "tsx cli/index.ts",
+    "dev:backend": "npm run build && node dist/cli/index.js run --workflow .github/workflows/ci.yml",
+    "dev:frontend": "cd dashboard && npm run dev",
+    "dev": "concurrently \"npm run dev:backend\" \"npm run dev:frontend\""
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/praveenkumar0031/StepScope.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "bugs": {
+    "url": "https://github.com/praveenkumar0031/StepScope/issues"
+  },
+  "homepage": "https://github.com/praveenkumar0031/StepScope#readme",
+  "dependencies": {
+    "commander": "^15.0.0",
+    "cors": "^2.8.6",
+    "express": "^5.2.1",
+    "js-yaml": "^5.2.1",
+    "ws": "^8.21.0"
+  },
+  "devDependencies": {
+    "@types/cors": "^2.8.19",
+    "@types/express": "^5.0.6",
+    "@types/jest": "^30.0.0",
+    "@types/js-yaml": "^4.0.9",
+    "@types/node": "^26.1.1",
+    "@types/ws": "^8.18.1",
+    "concurrently": "^10.0.3",
+    "jest": "^30.4.2",
+    "ts-jest": "^29.4.11",
+    "tsx": "^4.23.0",
+    "typescript": "^5.9.3"
+  }
+}

@@ -1,0 +1,13 @@
+# This file overrides .gitignore for NPM publishing.
+# Since we specify what to include in the "files" array of package.json,
+# we just need to ensure "dist" is NOT ignored here.
+
+tests/
+.github/
+.secrets
+*.tgz
+*.log
+architecture_overview.md
+summary.md
+task.md
+walkthrough.md

@@ -1,0 +1,100 @@
+import { Scheduler } from "../core/scheduler";
+import { Workflow, Step } from "../core/parser/workflow";
+import { Runner, RunContext, RunResult } from "../core/runners/runner";
+
+class MockRunner implements Runner {
+  public executedSteps: string[] = [];
+
+  async runStep(step: Step, context: RunContext): Promise<RunResult> {
+    this.executedSteps.push(step.name || step.id || "unnamed");
+    // Simulate failure for specific step
+    if (step.run === "fail") {
+      return { exitCode: 1, stdout: "", stderr: "error", durationMs: 10 };
+    }
+    // Simulate outputs if run string starts with output=
+    let outputs: Record<string, string> = {};
+    if (step.run && step.run.startsWith("output=")) {
+      const parts = step.run.split("=")[1].split(",");
+      parts.forEach(p => {
+        const [k, v] = p.split(":");
+        outputs[k] = v;
+      });
+    }
+    return { exitCode: 0, stdout: "ok", stderr: "", durationMs: 10, outputs };
+  }
+}
+
+describe("Scheduler", () => {
+  it("executes jobs respecting dependency order", async () => {
+    const workflow: Workflow = {
+      on: "push",
+      jobs: {
+        job_c: { steps: [{ name: "step_c", run: "echo C" }], needs: ["job_a", "job_b"] },
+        job_a: { steps: [{ name: "step_a", run: "echo A" }] },
+        job_b: { steps: [{ name: "step_b", run: "echo B" }] },
+      }
+    };
+
+    const runner = new MockRunner();
+    const scheduler = new Scheduler(workflow, runner);
+    
+    const results = await scheduler.run();
+
+    expect(results).toEqual({
+      job_a: "success",
+      job_b: "success",
+      job_c: "success"
+    });
+
+    // job_c should be executed last
+    const indexOfC = runner.executedSteps.indexOf("step_c");
+    expect(indexOfC).toBeGreaterThan(runner.executedSteps.indexOf("step_a"));
+    expect(indexOfC).toBeGreaterThan(runner.executedSteps.indexOf("step_b"));
+  });
+
+  it("fails dependents if a dependency fails", async () => {
+    const workflow: Workflow = {
+      on: "push",
+      jobs: {
+        job_a: { steps: [{ name: "step_a", run: "fail" }] },
+        job_b: { steps: [{ name: "step_b", run: "echo B" }], needs: "job_a" },
+      }
+    };
+
+    const runner = new MockRunner();
+    const scheduler = new Scheduler(workflow, runner);
+    
+    const results = await scheduler.run();
+
+    expect(results.job_a).toBe("failed");
+    expect(results.job_b).toBe("skipped");
+    expect(runner.executedSteps).not.toContain("step_b");
+  });
+
+  it("passes outputs to dependent jobs", async () => {
+    const workflow: Workflow = {
+      on: "push",
+      jobs: {
+        producer: { 
+          steps: [{ id: "s1", run: "output=mykey:myval,foo:bar" }],
+          outputs: {
+            job_out_1: "${{ steps.s1.outputs.mykey }}",
+            job_out_2: "static_value"
+          }
+        },
+        consumer: { 
+          needs: "producer",
+          if: "${{ needs.producer.outputs.job_out_1 == 'myval' }}",
+          steps: [{ run: "echo B" }] 
+        },
+      }
+    };
+
+    const runner = new MockRunner();
+    const scheduler = new Scheduler(workflow, runner);
+    const results = await scheduler.run();
+
+    expect(results.producer).toBe("success");
+    expect(results.consumer).toBe("success"); // Because 'if' evaluated to true
+  });
+});
