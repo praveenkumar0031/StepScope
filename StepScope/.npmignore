@@ -8,6 +8,6 @@ tests/
 *.tgz
 *.log
 architecture_overview.md
-summary.md
+
 task.md
 walkthrough.md
