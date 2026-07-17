@@ -98,3 +98,80 @@ describe("Scheduler", () => {
     expect(results.consumer).toBe("success"); // Because 'if' evaluated to true
   });
 });
+
+// ─── Issue 6: cleanup guarantee ───────────────────────────────────────────────
+
+describe("Scheduler — teardownJob cleanup guarantee (Issue 6)", () => {
+  it("calls teardownJob after a mid-step exception", async () => {
+    const setupJob = jest.fn().mockResolvedValue(undefined);
+    const teardownJob = jest.fn().mockResolvedValue(undefined);
+    const runStep = jest.fn().mockRejectedValue(new Error("unexpected crash"));
+
+    const runner: Runner = { setupJob, runStep, teardownJob };
+
+    const workflow: Workflow = {
+      on: "push",
+      jobs: {
+        job_a: { steps: [{ name: "crash-step", run: "echo hi" }] },
+      },
+    };
+
+    const scheduler = new Scheduler(workflow, runner);
+    const results = await scheduler.run();
+
+    expect(results.job_a).toBe("failed");
+    expect(setupJob).toHaveBeenCalledTimes(1);
+    // teardownJob must have been called exactly once despite the crash
+    expect(teardownJob).toHaveBeenCalledTimes(1);
+  });
+
+  it("does NOT call teardownJob if setupJob throws", async () => {
+    const setupJob = jest.fn().mockRejectedValue(new Error("docker daemon not running"));
+    const teardownJob = jest.fn().mockResolvedValue(undefined);
+    const runStep = jest.fn().mockResolvedValue({ exitCode: 0, stdout: "", stderr: "", durationMs: 0 });
+
+    const runner: Runner = { setupJob, runStep, teardownJob };
+
+    const workflow: Workflow = {
+      on: "push",
+      jobs: {
+        job_a: { steps: [{ name: "s1", run: "echo hi" }] },
+      },
+    };
+
+    const scheduler = new Scheduler(workflow, runner);
+    const results = await scheduler.run();
+
+    expect(results.job_a).toBe("failed");
+    expect(setupJob).toHaveBeenCalledTimes(1);
+    // teardownJob must NOT have been called — no container was ever created
+    expect(teardownJob).not.toHaveBeenCalled();
+  });
+
+  it("calls teardownJob for all jobs that completed setup, even when one job crashes", async () => {
+    let callCount = 0;
+    const setupJob = jest.fn().mockImplementation(async () => { callCount++; });
+    const teardownJob = jest.fn().mockResolvedValue(undefined);
+    const runStep = jest.fn().mockImplementation(async (step: Step) => {
+      if (step.run === "crash") throw new Error("step crashed");
+      return { exitCode: 0, stdout: "", stderr: "", durationMs: 0 };
+    });
+
+    const runner: Runner = { setupJob, runStep, teardownJob };
+
+    const workflow: Workflow = {
+      on: "push",
+      jobs: {
+        job_a: { steps: [{ name: "crash", run: "crash" }] },
+        job_b: { steps: [{ name: "ok", run: "echo ok" }] },
+      },
+    };
+
+    const scheduler = new Scheduler(workflow, runner);
+    await scheduler.run();
+
+    // Both jobs had successful setupJob — both should have teardownJob called
+    expect(teardownJob).toHaveBeenCalledTimes(2);
+  });
+});
+

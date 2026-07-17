@@ -107,13 +107,15 @@ export class Scheduler {
       jobStatus[jobId] = "running";
       eventBus.emitJobStarted({ jobId });
 
-      const jobCtx = { env: baseEnv as Record<string, string>, events: eventBus, jobId } as RunContext;
+      const jobCtx = { env: baseEnv as Record<string, string>, events: eventBus, jobId, job: node.job } as RunContext;
 
       let jobSuccess = true;
+      let setupCompleted = false;
 
       try {
         if (this.runner.setupJob) {
           await this.runner.setupJob(jobId, jobCtx);
+          setupCompleted = true;
         }
 
         const stepOutputs: Record<string, Record<string, string>> = {};
@@ -201,7 +203,9 @@ export class Scheduler {
         jobSuccess = false;
         console.error(`Job ${jobId} failed unexpectedly:`, err);
       } finally {
-        if (this.runner.teardownJob) {
+        // Only teardown if setupJob actually completed — if setup threw, there's
+        // no container to clean up and calling teardownJob would itself error.
+        if (setupCompleted && this.runner.teardownJob) {
           await this.runner.teardownJob(jobId);
         }
       }

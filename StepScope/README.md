@@ -126,8 +126,35 @@ StepScope currently supports a wide array of GitHub Actions syntax and capabilit
 - **Environment Variables:** Cascades `env` from the workflow to the job to the step.
 - **Matrix Builds:** Expands `strategy.matrix` into multiple job variants automatically.
 - **Conditionals:** Respects `if:` statements at both the Job and Step levels.
-- **Outputs & Artifacts:** Handles `GITHUB_OUTPUT` extraction and `actions/upload-artifact` to pass data between jobs.
-- **Secret Masking:** Automatically redacts values found in a local `.secrets` file from standard output.
+- **Outputs & Artifacts:** Handles `GITHUB_OUTPUT` extraction (including the multiline heredoc `key<<DELIM` format) and `actions/upload-artifact` to pass data between jobs.
+- **Secret Masking:** Automatically redacts values found in a local `.secrets` file from standard output, even when a secret value is split across stream-buffer boundaries.
+
+### 🐳 Docker Runner — `runs-on` image mapping
+
+When using the Docker runner, StepScope maps GitHub Actions `runs-on` labels to Docker images:
+
+| `runs-on` label | Docker image used |
+|---|---|
+| `ubuntu-latest`, `ubuntu-24.04` | `ubuntu:24.04` |
+| `ubuntu-22.04` | `ubuntu:22.04` |
+| `ubuntu-20.04` | `ubuntu:20.04` |
+| `node:20`, `my-registry/img:tag`, etc. | passed through as-is |
+| any other label | `ubuntu:24.04` + warning |
+
+> **`self-hosted` is not supported by the Docker runner.** If your workflow uses `runs-on: self-hosted`, StepScope will fail with a clear error. Remove the label or use `--local` (LocalRunner) instead.
+
+#### Per-job image override via `stepscope.config.json`
+
+Create a `stepscope.config.json` file at your project root to pin specific jobs to a custom Docker image:
+
+```json
+{
+  "imageMap": {
+    "my-job-id": "node:20-alpine",
+    "build": "gradle:8-jdk21"
+  }
+}
+```
 
 ---
 

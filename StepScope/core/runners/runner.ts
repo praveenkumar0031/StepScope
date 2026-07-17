@@ -2,6 +2,7 @@
 
 import { Step, Job } from "../parser/workflow";
 import type { EventBus } from "../events/eventBus";
+import { parseGithubOutput } from "../parser/parseGithubOutput";
 
 /**
  * Context passed to a runner for a single step execution.
@@ -21,6 +22,11 @@ export interface RunContext {
    * The ID of the job this step belongs to.
    */
   jobId: string;
+  /**
+   * The full Job definition for this context. Optional — LocalRunner ignores it;
+   * DockerRunner reads `job.runsOn` to select the container image.
+   */
+  job?: Job;
 }
 
 /** Result of running a step. */
@@ -140,13 +146,7 @@ export class LocalRunner implements Runner {
         try {
           if (fs.existsSync(githubOutput)) {
             const content = fs.readFileSync(githubOutput, "utf8");
-            const lines = content.split(/\r?\n/);
-            for (const line of lines) {
-              const match = line.match(/^([^=]+)=(.*)$/);
-              if (match) {
-                outputs[match[1]] = match[2];
-              }
-            }
+            Object.assign(outputs, parseGithubOutput(content));
           }
         } catch (err) {
           console.error("Error reading GITHUB_OUTPUT:", err);

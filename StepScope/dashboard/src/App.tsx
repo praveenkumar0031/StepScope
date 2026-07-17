@@ -67,13 +67,21 @@ function App() {
             status: data.payload.status,
             details: data.payload.details
           });
-          if (data.payload.status === 'image_pulling' || data.payload.status === 'image_ready') {
+          if (data.payload.status === 'image_pulling') {
             updateJobEnvironment(data.payload.jobId, { runnerType: 'docker', image: data.payload.details?.image });
+          } else if (data.payload.status === 'image_pulling_progress') {
+            // Incremental pull progress — already appended to lifecycleEvents above.
+            // No state update needed; the event log panel renders the detail lines.
+          } else if (data.payload.status === 'image_ready') {
+            // Confirm final resolved image (may differ from image_pulling if retried)
+            updateJobEnvironment(data.payload.jobId, { image: data.payload.details?.image });
           } else if (data.payload.status === 'container_created') {
             updateJobEnvironment(data.payload.jobId, { containerId: data.payload.details?.containerId });
           } else if (data.payload.status === 'workspace_mounted') {
             updateJobEnvironment(data.payload.jobId, { workspacePath: data.payload.details?.workspace });
           }
+          // All other/future status values are no-ops here — they're still
+          // captured in lifecycleEvents by addDockerLifecycleEvent above.
           break;
         case 'artifactUploaded':
           usePipelineStore.getState().addArtifact(data.payload.jobId, {
