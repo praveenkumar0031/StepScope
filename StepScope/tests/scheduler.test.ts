@@ -175,3 +175,60 @@ describe("Scheduler — teardownJob cleanup guarantee (Issue 6)", () => {
   });
 });
 
+// ─── Host environment isolation ───────────────────────────────────────────────
+
+describe("Scheduler — host environment isolation", () => {
+  const hostSecretKey = "STEPSCOPE_TEST_HOST_SECRET";
+
+  afterEach(() => {
+    delete process.env[hostSecretKey];
+  });
+
+  it("does not forward host process.env into runner context or expressions", async () => {
+    process.env[hostSecretKey] = "do-not-leak-me";
+
+    let capturedEnv: Record<string, string> = {};
+    const runner: Runner = {
+      async runStep(_step: Step, context: RunContext): Promise<RunResult> {
+        capturedEnv = { ...context.env };
+        return { exitCode: 0, stdout: "", stderr: "", durationMs: 0 };
+      },
+    };
+
+    const workflow: Workflow = {
+      on: "push",
+      env: { WORKFLOW_VAR: "wf-val" },
+      jobs: {
+        job_a: {
+          env: { JOB_VAR: "job-val" },
+          steps: [
+            {
+              name: "check-env",
+              env: { STEP_VAR: "step-val" },
+              run: `echo \${{ env.${hostSecretKey} }}`,
+            },
+          ],
+        },
+      },
+    };
+
+    let interpolatedRun = "";
+    const capturingRunner: Runner = {
+      async runStep(step: Step, context: RunContext): Promise<RunResult> {
+        interpolatedRun = step.run ?? "";
+        capturedEnv = { ...context.env };
+        return { exitCode: 0, stdout: "", stderr: "", durationMs: 0 };
+      },
+    };
+
+    const scheduler = new Scheduler(workflow, capturingRunner);
+    await scheduler.run();
+
+    expect(capturedEnv[hostSecretKey]).toBeUndefined();
+    expect(interpolatedRun).not.toContain("do-not-leak-me");
+    expect(capturedEnv.WORKFLOW_VAR).toBe("wf-val");
+    expect(capturedEnv.JOB_VAR).toBe("job-val");
+    expect(capturedEnv.STEP_VAR).toBe("step-val");
+  });
+});
+

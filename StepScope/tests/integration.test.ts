@@ -31,12 +31,12 @@ afterAll(() => {
 describe("CLI Integration", () => {
   it("validates workflow successfully", () => {
     const output = execSync(`npx tsx ${CLI_PATH} validate ${path.join(FIXTURES_DIR, "integration.yml")}`).toString();
-    expect(output).toContain("Validation successful!");
+    expect(output).toContain("The workflow file is valid.");
   });
 
   it("runs workflow successfully", () => {
     const output = execSync(`npx tsx ${CLI_PATH} run --exit --workflow ${path.join(FIXTURES_DIR, "integration.yml")}`).toString();
-    expect(output).toContain("Workflow Execution Finished.");
+    expect(output).toContain("SUMMARY");
     expect(output).toContain("Integration Job 1");
     expect(output).toContain("Integration Job 2");
   });

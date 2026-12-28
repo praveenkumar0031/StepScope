@@ -5,14 +5,48 @@ import { LogPanel } from './LogPanel';
 import { StepInspector } from './StepInspector';
 import { Activity, ServerOff } from 'lucide-react';
 
+const TOKEN_STORAGE_KEY = 'stepscope_token';
+
+function getAuthToken(): string | null {
+  const hashParams = new URLSearchParams(window.location.hash.slice(1));
+  const hashToken = hashParams.get('token');
+  if (hashToken) {
+    sessionStorage.setItem(TOKEN_STORAGE_KEY, hashToken);
+    window.history.replaceState(null, '', window.location.pathname + window.location.search);
+    return hashToken;
+  }
+  const queryToken = new URLSearchParams(window.location.search).get('token');
+  if (queryToken) {
+    sessionStorage.setItem(TOKEN_STORAGE_KEY, queryToken);
+    window.history.replaceState(null, '', window.location.pathname);
+    return queryToken;
+  }
+  return sessionStorage.getItem(TOKEN_STORAGE_KEY);
+}
+
 function App() {
   const { connected, setConnected, setGraph, updateJobStatus, addLog, updateStepStatus, addDockerLifecycleEvent, updateJobEnvironment } = usePipelineStore();
   const [selectedJobId, setSelectedJobId] = useState<string | null>(null);
+  const [authError, setAuthError] = useState<string | null>(null);
 
   useEffect(() => {
-    // Fetch initial graph
-    fetch('http://localhost:4243/api/graph')
+    const token = getAuthToken();
+    if (!token) {
+      setConnected(false);
+      setAuthError('Missing token — open the Dashboard URL printed by StepScope');
+      return;
+    }
+
+    setAuthError(null);
+
+    // Fetch initial graph with Bearer token
+    fetch('http://127.0.0.1:4243/api/graph', {
+      headers: { Authorization: `Bearer ${token}` },
+    })
       .then(res => {
+        if (res.status === 401 || res.status === 403) {
+          throw new Error('Authentication failed — reopen the Dashboard URL printed by StepScope');
+        }
         if (!res.ok) throw new Error("Graph API not found");
         return res.json();
       })
@@ -21,10 +55,15 @@ function App() {
           setGraph(data.nodes, data.edges);
         }
       })
-      .catch(err => console.error("Could not fetch initial graph:", err));
+      .catch(err => {
+        console.error("Could not fetch initial graph:", err);
+        if (String(err.message).includes('Authentication failed')) {
+          setAuthError(err.message);
+        }
+      });
 
-    // Connect WebSocket
-    const ws = new WebSocket('ws://localhost:4243');
+    // Connect authenticated WebSocket
+    const ws = new WebSocket(`ws://127.0.0.1:4243?token=${encodeURIComponent(token)}`);
 
     ws.onopen = () => setConnected(true);
     ws.onclose = () => setConnected(false);
@@ -126,9 +165,12 @@ function App() {
                 Connected
               </span>
             ) : (
-              <span className="flex items-center gap-2 text-red-400 bg-red-950/40 px-3 py-1.5 rounded-full border border-red-500/20 shadow-[0_0_15px_rgba(239,68,68,0.1)]">
+              <span
+                title={authError ?? undefined}
+                className="flex items-center gap-2 text-red-400 bg-red-950/40 px-3 py-1.5 rounded-full border border-red-500/20 shadow-[0_0_15px_rgba(239,68,68,0.1)]"
+              >
                 <ServerOff className="w-4 h-4" />
-                Disconnected
+                {authError ? 'Unauthorized' : 'Disconnected'}
               </span>
             )}
           </div>

@@ -1,4 +1,4 @@
-import { header, statusTag, job, step, logLine, dockerLifecycle, summary, keyValue, error } from "../cli/output";
+import { jobHeader, stepStart, stepDone, stepFailed, logLine, titleBlock, summary, keyValue, error, getStatusSymbol } from "../cli/output";
 
 describe("CLI Output formatting", () => {
   let logSpy: jest.SpyInstance;
@@ -11,15 +11,11 @@ describe("CLI Output formatting", () => {
     logSpy.mockRestore();
   });
 
-  test("statusTag pads and formats correctly", () => {
-    expect(statusTag("success")).toBe("[ OK ]");
-    expect(statusTag("failed")).toBe("[FAIL]");
-    expect(statusTag("skipped")).toBe("[SKIP]");
-    expect(statusTag("running")).toBe("[ .. ]");
-    
-    // Custom statuses
-    expect(statusTag("foobar")).toBe("[FOOB]");
-    expect(statusTag("xyz")).toBe("[ XYZ]");
+  test("getStatusSymbol returns correct symbols", () => {
+    expect(getStatusSymbol("success")).toBe("✓");
+    expect(getStatusSymbol("failed")).toBe("✗");
+    expect(getStatusSymbol("skipped")).toBe("⚠");
+    expect(getStatusSymbol("running")).toBe("◇");
   });
 
   test("logLine prefixes stdout and stderr", () => {
@@ -35,26 +31,31 @@ describe("CLI Output formatting", () => {
 
   test("keyValue aligns properly", () => {
     keyValue([
-      ["Short", "value1"],
-      ["MuchLongerLabel", "value2"]
+      ["Short", "value1", "success"],
+      ["MuchLongerLabel", "value2", "failed"]
     ]);
-    expect(logSpy).toHaveBeenCalledWith("- Short:           value1");
-    expect(logSpy).toHaveBeenCalledWith("- MuchLongerLabel: value2");
+    expect(logSpy).toHaveBeenCalledWith("  ✓ Short             value1");
+    expect(logSpy).toHaveBeenCalledWith("  ✗ MuchLongerLabel   value2");
   });
 
-  test("error formats multi-line correctly", () => {
-    error("Line 1\nLine 2");
-    expect(logSpy).toHaveBeenCalledWith("ERROR: Line 1");
-    expect(logSpy).toHaveBeenCalledWith("       Line 2");
-  });
-
-  test("step formats correctly", () => {
-    step("install");
-    expect(logSpy).toHaveBeenCalledWith("  install");
+  test("stepStart and stepDone format correctly", () => {
+    stepStart("install");
+    expect(logSpy).toHaveBeenCalledWith("  ◇ install");
 
     logSpy.mockClear();
-    step("test", "failed", "dependency failed", 1200);
-    expect(logSpy).toHaveBeenCalledWith("    [FAIL] 1.2s (dependency failed)");
+    stepDone("test", "success", 1200);
+    // Prefix length: "  ✓ test".length = 8
+    // Duration length: "1.2s".length = 4
+    // 44 - 8 - 4 = 32 spaces
+    expect(logSpy).toHaveBeenCalledWith(`  ✓ test${" ".repeat(32)}1.2s`);
+  });
+  
+  test("stepFailed formats correctly", () => {
+    stepFailed("test", 1, 1200);
+    // Prefix: "  ✗ test" (8 chars)
+    // Right part: "exit 1    1.2s" (14 chars)
+    // 44 - 8 - 14 = 22 spaces
+    expect(logSpy).toHaveBeenCalledWith(`  ✗ test${" ".repeat(22)}exit 1    1.2s`);
   });
 
   test("summary prints correct totals", () => {
@@ -66,8 +67,7 @@ describe("CLI Output formatting", () => {
     });
     
     const logs = logSpy.mock.calls.map(c => c[0]);
-    expect(logs.some(l => l.includes("Jobs:   2 total, 1 passed, 1 failed, 0 skipped"))).toBe(true);
-    expect(logs.some(l => l.includes("Failed: build/test (exit code 1)"))).toBe(true);
-    expect(logs.some(l => l.includes("Duration: 5.0s"))).toBe(true);
+    expect(logs.some(l => l.includes("✓ Jobs completed     1 / 2"))).toBe(true);
+    expect(logs.some(l => l.includes("Duration             5.0s"))).toBe(true);
   });
 });

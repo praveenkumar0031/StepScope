@@ -59,7 +59,9 @@ export class Scheduler {
       
       const envFromWorkflow = this.workflow.env ?? {};
       const envFromJob = node.job.env ?? {};
-      const baseEnv = { ...process.env, ...envFromWorkflow, ...envFromJob };
+      // Only pass workflow- and job-declared variables — never leak host process.env
+      // into expressions or Docker containers.
+      const baseEnv: Record<string, string> = { ...envFromWorkflow, ...envFromJob };
       
       let matrixContext = {};
       if (baseEnv["__MATRIX_CONTEXT"]) {

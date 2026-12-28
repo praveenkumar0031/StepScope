@@ -22,7 +22,7 @@
     "start": "tsx cli/index.ts",
     "dev:backend": "npm run build && node dist/cli/index.js run --workflow .github/workflows/ci.yml",
     "dev:frontend": "cd dashboard && npm run dev",
-    "dev": "concurrently \"npm run dev:backend\" \"npm run dev:frontend\""
+    "dev": "concurrently --prefix none \"npm run dev:backend\" \"npm run dev:frontend\""
   },
   "repository": {
     "type": "git",
