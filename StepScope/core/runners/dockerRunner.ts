@@ -157,7 +157,6 @@ export class DockerRunner implements Runner {
       // 2. Pull image if needed, streaming progress events
       if (!hasImage) {
         events.emitDockerLifecycle({ jobId, status: "image_pulling", details: { image } });
-        console.log(`[DockerRunner] Pulling image ${image} for job: ${jobId}`);
 
         await new Promise<void>((resolve, reject) => {
           // Issue 2: spawn array — no shell interpolation, non-blocking
@@ -192,7 +191,6 @@ export class DockerRunner implements Runner {
       events.emitDockerLifecycle({ jobId, status: "image_ready", details: { image } });
 
       // 3. Create container — Issue 2+3: spawn array, workspace path as separate arg
-      console.log(`[DockerRunner] Creating container for job: ${jobId}`);
       const createResult = await spawnAsync(
         "docker",
         ["create", "-v", `${workspace}:/workspace`, "-w", "/workspace", image, "tail", "-f", "/dev/null"],
@@ -211,14 +209,12 @@ export class DockerRunner implements Runner {
       events.emitDockerLifecycle({ jobId, status: "workspace_mounted", details: { workspace } });
 
       // 4. Start container
-      console.log(`[DockerRunner] Starting container ${containerId.substring(0, 12)} for job: ${jobId}`);
       const startResult = await spawnAsync("docker", ["start", containerId], {});
       if (startResult.code !== 0) {
         throw new Error(`docker start failed: ${startResult.stderr}`);
       }
       events.emitDockerLifecycle({ jobId, status: "container_started" });
     } catch (err: any) {
-      console.error(`[DockerRunner] Failed to setup container for job ${jobId}:`, err.message);
       throw new Error(`Failed to setup docker container: ${err.message}`);
     }
   }
@@ -363,14 +359,13 @@ export class DockerRunner implements Runner {
   async teardownJob(jobId: string): Promise<void> {
     const containerId = this.containerIds[jobId];
     if (containerId) {
-      console.log(`[DockerRunner] Tearing down container for job: ${jobId}`);
       try {
         eventBus.emitDockerLifecycle({ jobId, status: "container_stopped" });
         // Issue 2: spawn array instead of execSync
         await spawnAsync("docker", ["rm", "-f", containerId], {});
         eventBus.emitDockerLifecycle({ jobId, status: "cleanup_completed" });
       } catch (err) {
-        console.error(`[DockerRunner] Failed to remove container ${containerId}:`, err);
+        // silently ignore cleanup failure or let it be handled by a higher level logger if needed
       }
       delete this.containerIds[jobId];
     }

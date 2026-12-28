@@ -24,6 +24,7 @@ export interface JobFinishedPayload {
   success: boolean;
   status?: "success" | "failed" | "skipped";
   outputs?: Record<string, string>;
+  error?: string;
 }
 export interface StepStartedPayload {
   jobId: string;

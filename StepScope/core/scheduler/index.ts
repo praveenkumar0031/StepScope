@@ -201,7 +201,12 @@ export class Scheduler {
 
       } catch (err: any) {
         jobSuccess = false;
-        console.error(`Job ${jobId} failed unexpectedly:`, err);
+        const errMsg = err?.message || String(err);
+        jobStatus[jobId] = "failed";
+        results[jobId] = "failed";
+        eventBus.emitJobFinished({ jobId, success: false, status: "failed", error: errMsg });
+        // Return early since jobFinished is emitted above and we skip the standard emission below
+        return;
       } finally {
         // Only teardown if setupJob actually completed — if setup threw, there's
         // no container to clean up and calling teardownJob would itself error.

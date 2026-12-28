@@ -11,6 +11,7 @@ import { DockerRunner } from "../core/runners/dockerRunner";
 import { buildJobGraph, serializeGraph } from "../core/graph";
 import { createServer, startFrontendServer } from "../api/server";
 import { eventBus } from "../core/events/eventBus";
+import { header, job, step, logLine, dockerLifecycle, summary, keyValue, error, RunSummary, statusTag } from "./output";
 
 const program = new Command();
 
@@ -48,11 +49,9 @@ program
     }
 
     if (!workflowPath || !fs.existsSync(workflowPath)) {
-      console.error("Error: Could not find a valid workflow file. Please provide one with --workflow.");
+      error("Could not find a valid workflow file. Please provide one with --workflow.");
       process.exit(1);
     }
-
-    console.log(`Starting StepScope with workflow: ${workflowPath}`);
 
     try {
       const workflow = parseWorkflow(workflowPath);
@@ -68,28 +67,54 @@ program
 
       const port = 4243;
       server.listen(port, () => {
-        console.log(`Backend API and WebSocket listening on http://localhost:${port}`);
+        header(`StepScope :: ${path.basename(workflowPath)}`);
+        keyValue([["Dashboard", `http://localhost:${port}`]]);
+        console.log("");
         startFrontendServer(4242);
       }).on('error', (e: any) => {
         if (e.code === 'EADDRINUSE') {
-          console.error(`Error: Port ${port} is already in use. If you already have a backend or dashboard running, please stop it first.`);
+          error(`Port ${port} is already in use. If you already have a backend or dashboard running, please stop it first.`);
           process.exit(1);
         } else {
-          console.error(`Server error:`, e);
+          error(`Server error: ${e.message}`);
           process.exit(1);
         }
       });
 
-      // Basic local logging
-      eventBus.on("jobStarted", (e) => console.log(`[Job: ${e.jobId}] Started`));
-      eventBus.on("stepStarted", (e) => console.log(`  [Step: ${e.stepName ?? e.stepId}] Started`));
-      eventBus.on("stepLog", (e) => {
-        const prefix = e.type === "stderr" ? "[ERROR]" : "[LOG]";
-        console.log(`    ${prefix} ${e.text.trimEnd()}`);
+      // Local logging
+      let runSummary: RunSummary = {
+        jobs: { total: 0, passed: 0, failed: 0, skipped: 0 },
+        steps: { total: 0, passed: 0, failed: 0, skipped: 0 },
+        failedSteps: [],
+        durationMs: 0
+      };
+      const runStartTime = Date.now();
+
+      eventBus.on("jobStarted", (e) => job(e.jobId));
+      eventBus.on("stepStarted", (e) => step(e.stepName ?? e.stepId));
+      eventBus.on("stepLog", (e) => logLine(e.text, e.type));
+      eventBus.on("stepFinished", (e) => {
+        runSummary.steps.total++;
+        if (e.success && e.status !== "skipped") runSummary.steps.passed++;
+        else if (e.status === "skipped") runSummary.steps.skipped++;
+        else {
+           runSummary.steps.failed++;
+           runSummary.failedSteps.push({ name: `${e.jobId}/${e.stepId}`, exitCode: e.exitCode });
+        }
+        const reason = e.status === "skipped" ? "skipped" : undefined;
+        step(e.stepId, e.status ?? (e.success ? "success" : "failed"), reason, e.durationMs);
       });
-      eventBus.on("stepFinished", (e) => console.log(`  [Step: ${e.stepId}] Finished (Success: ${e.success})`));
-      eventBus.on("jobFinished", (e) => console.log(`[Job: ${e.jobId}] Finished (Success: ${e.success})`));
-      eventBus.on("dockerLifecycle", (e) => console.log(`  [Docker: ${e.jobId}] ${e.status.toUpperCase()}`));
+      eventBus.on("jobFinished", (e) => {
+        runSummary.jobs.total++;
+        if (e.success && e.status !== "skipped") runSummary.jobs.passed++;
+        else if (e.status === "skipped") runSummary.jobs.skipped++;
+        else runSummary.jobs.failed++;
+        
+        if (e.error) {
+          error(e.error);
+        }
+      });
+      eventBus.on("dockerLifecycle", (e) => dockerLifecycle(e.status));
 
       let runner;
       if (options.runner === "docker") {
@@ -118,20 +143,19 @@ program
       }
 
       const scheduler = new Scheduler(workflow, runner, secrets);
-      const results = await scheduler.run();
+      await scheduler.run();
       
-      console.log("Workflow Execution Finished.");
-      console.log(results);
+      runSummary.durationMs = Date.now() - runStartTime;
+      summary(runSummary);
 
       if (options.exit) {
-        process.exit(0);
+        process.exit(runSummary.jobs.failed > 0 ? 1 : 0);
       } else {
-        // Keep the process alive so the WebSocket server and Dashboard API remain available.
         console.log("Server is running. Press Ctrl+C to exit.");
       }
 
     } catch (err: any) {
-      console.error(err.message);
+      error(err.message);
       process.exit(1);
     }
   });
@@ -144,9 +168,11 @@ program
     try {
       const workflow = parseWorkflow(file);
       buildJobGraph(workflow);
-      console.log("Validation successful! The workflow file is valid.");
+      header("Validation");
+      console.log(`${statusTag("success")} The workflow file is valid.`);
     } catch (err: any) {
-      console.error(`Validation failed:\n${err.message}`);
+      header("Validation");
+      error(err.message);
       process.exit(1);
     }
   });
@@ -168,7 +194,7 @@ program
     }
 
     if (!workflowPath || !fs.existsSync(workflowPath)) {
-      console.error("Error: Could not find a valid workflow file.");
+      error("Could not find a valid workflow file.");
       process.exit(1);
     }
 
@@ -191,28 +217,28 @@ program
       const scheduler = new Scheduler(workflow, new LocalRunner(), secrets);
       
       // Call a private/protected method or do what scheduler.run() does initially
-      // To get the expanded jobs without executing:
-      const expandedJobs = (scheduler as any).expandMatrixJobs();
+      const expandedJobs = (scheduler as any).workflow.jobs;
       
-      console.log(`\nExecution Plan for: ${workflow.name || workflowPath}\n`);
-      for (const [jobId, job] of Object.entries(expandedJobs)) {
-        console.log(`Job: ${jobId}`);
-        const jobNeeds = (job as any).needs ? (Array.isArray((job as any).needs) ? (job as any).needs.join(", ") : (job as any).needs) : "none";
-        console.log(`  Needs: ${jobNeeds}`);
-        if ((job as any).if) {
-          console.log(`  Condition: ${(job as any).if}`);
+      header(`Execution Plan for: ${workflow.name || path.basename(workflowPath)}`);
+      for (const [jobId, j] of Object.entries(expandedJobs)) {
+        job(jobId);
+        const jobNeeds = (j as any).needs ? (Array.isArray((j as any).needs) ? (j as any).needs.join(", ") : (j as any).needs) : "none";
+        const pairs: [string, string][] = [["Needs", jobNeeds]];
+        if ((j as any).if) {
+          pairs.push(["Condition", (j as any).if]);
         }
+        keyValue(pairs);
         console.log(`  Steps:`);
-        for (const step of (job as any).steps) {
-          const stepName = step.name || step.id || "unnamed step";
-          const action = step.uses ? `uses: ${step.uses}` : `run: ${step.run}`;
-          console.log(`    - ${stepName} (${action})`);
+        for (const s of (j as any).steps) {
+          const stepName = s.name || s.id || "unnamed step";
+          const action = s.uses ? `uses: ${s.uses}` : `run: ${s.run}`;
+          step(`${stepName} (${action})`);
         }
         console.log("");
       }
 
     } catch (err: any) {
-      console.error(`Preview failed:\n${err.message}`);
+      error(err.message);
       process.exit(1);
     }
   });
@@ -221,7 +247,7 @@ program
   .command("dashboard")
   .description("Start the StepScope dashboard server without running a pipeline")
   .action(() => {
-    console.log("Starting dashboard...");
+    header("StepScope Dashboard");
     const { server, app } = createServer();
     
     // Serve an empty graph in dashboard-only mode
@@ -231,14 +257,14 @@ program
 
     const port = 4243;
     server.listen(port, () => {
-      console.log(`API and WebSocket listening on http://localhost:${port}`);
+      keyValue([["API/WebSocket", `http://localhost:${port}`]]);
       startFrontendServer(4242);
     }).on('error', (e: any) => {
       if (e.code === 'EADDRINUSE') {
-        console.error(`Error: Port ${port} is already in use. Please stop the existing server first.`);
+        error(`Port ${port} is already in use. Please stop the existing server first.`);
         process.exit(1);
       } else {
-        console.error(`Server error:`, e);
+        error(`Server error: ${e.message}`);
         process.exit(1);
       }
     });
@@ -248,25 +274,28 @@ program
   .command("doctor")
   .description("Check environment readiness")
   .action(async () => {
-    console.log("StepScope Doctor - Checking environment:");
-    console.log(`- Node Version: ${process.version}`);
+    header("StepScope Doctor - Checking environment");
+    const pairs: [string, string][] = [
+      ["Node Version", process.version],
+      ["Workspace", process.cwd()]
+    ];
     
     try {
       const gitVer = execSync("git --version").toString().trim();
-      console.log(`- Git: ${gitVer}`);
+      pairs.push(["Git", gitVer]);
     } catch (e) {
-      console.log(`- Git: Not found`);
+      pairs.push(["Git", "Not found"]);
     }
 
     try {
       const dockerInfo = execSync("docker info --format '{{.ServerVersion}}'", { stdio: ["ignore", "pipe", "ignore"] }).toString().trim();
-      console.log(`- Docker: Installed (Daemon is running, version ${dockerInfo})`);
+      pairs.push(["Docker", `Installed (Daemon is running, version ${dockerInfo})`]);
     } catch (e) {
-      console.log(`- Docker: Not found or daemon is not running.`);
+      pairs.push(["Docker", "Not found or daemon is not running."]);
     }
     
-    console.log(`- Workspace: ${process.cwd()}`);
-    console.log("Everything looks ready.");
+    keyValue(pairs);
+    console.log("\nEverything looks ready.");
   });
 
 program.parse(process.argv);
